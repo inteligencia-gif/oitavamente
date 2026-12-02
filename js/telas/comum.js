@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'preact/hooks';
+import { useState, useEffect, useRef } from 'preact/hooks';
 import { html } from '../html.js';
 import { MarcaOO } from '../lib/marca.js';
 
@@ -42,4 +42,29 @@ export function useAgora(ms = 1000) {
   const [t, setT] = useState(Date.now());
   useEffect(() => { const i = setInterval(() => setT(Date.now()), ms); return () => clearInterval(i); }, [ms]);
   return t;
+}
+
+// Campo que salva ao sair (blur); volta ao valor salvo se o salvamento falhar.
+export function Campo({ valor, aoSalvar, tipo = 'text', multilinha = false, ...resto }) {
+  const [v, setV] = useState(valor ?? '');
+  const editando = useRef(false);
+  useEffect(() => { if (!editando.current) setV(valor ?? ''); }, [valor]);
+  const salvar = async (novo = v) => {
+    editando.current = false;
+    if (String(valor ?? '') === String(novo)) return;
+    const ok = await aoSalvar(novo);
+    if (ok === false) setV(valor ?? '');
+  };
+  const props = {
+    class: 'campo',
+    value: v,
+    onFocus: () => { editando.current = true; },
+    onInput: (e) => { editando.current = true; setV(e.currentTarget.value); },
+    onBlur: () => salvar(),
+    ...resto,
+  };
+  if (tipo === 'color') {
+    return html`<input type="color" ...${props} class="campo-cor" onBlur=${undefined} onChange=${(e) => salvar(e.currentTarget.value)} />`;
+  }
+  return multilinha ? html`<textarea ...${props}></textarea>` : html`<input type=${tipo} ...${props} />`;
 }

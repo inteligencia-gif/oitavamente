@@ -90,12 +90,13 @@ function CartaoSessao({ s }) {
     <div class="cartao-sessao-topo">
       <span class=${`selo selo-${s.status}`}>${nomeStatus(s.status)}</span>
       ${s.modo_teste ? html`<span class="selo selo-teste">Ensaio</span>` : null}
+      ${s.tipo === 'quiz' ? html`<span class="selo selo-quiz">Quiz</span>` : null}
     </div>
     <h2>${s.nome}</h2>
     <p class="suave">${[s.cliente, fmtData(s.data)].filter(Boolean).join(' · ') || 'Sem cliente'}</p>
     <div class="cartao-sessao-rodape">
       <span class="codigo">${s.codigo}</span>
-      <span class="suave">${s.total_respostas} respostas</span>
+      <span class="suave">${s.tipo === 'quiz' ? 'Quiz com ranking' : `${s.total_respostas} respostas`}</span>
     </div>
   </a>`;
 }
@@ -123,7 +124,7 @@ function NovaSessao({ aoCancelar }) {
     <div class="modelos">
       ${Object.entries(MODELOS).map(([k, m]) => html`<label key=${k} class=${`modelo ${modelo === k ? 'marcado' : ''}`}>
         <input type="radio" name="modelo" checked=${modelo === k} onChange=${() => trocar(k)} />
-        <strong>${k === 'cooperar' ? 'Método Cooperar' : 'Em branco'}</strong>
+        <strong>${m.titulo}</strong>
         <span class="suave">${m.descricao}</span>
       </label>`)}
     </div>

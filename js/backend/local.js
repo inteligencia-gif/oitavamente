@@ -3,6 +3,7 @@
 // (supabase/migrations/001_dinamica.sql) para o ensaio se comportar igual.
 import { uid, gerarCodigo, normalizarCodigo, TOLERANCIA_MS, TOLERANCIA_VOTO_MS } from '../lib/util.js';
 import { MODELOS, CORES_ETIQUETA } from '../lib/modelos.js';
+import { pontosQuiz, rankingQuiz, TOLERANCIA_QUIZ_MS } from '../lib/quiz.js';
 
 const CHAVE = 'oo-dinamica-demo-v3';
 const ONLINE_MS = 45_000;
@@ -22,23 +23,25 @@ let memoria = null;
 function ler() {
   try {
     const s = JSON.parse(localStorage.getItem(CHAVE));
-    if (s) { s.votos ||= []; return s; }
+    if (s) { s.votos ||= []; s.quiz_respostas ||= []; return s; }
   } catch { /* sem armazenamento */ }
-  return memoria || { sessoes: [], atividades: [], etiquetas: [], participantes: [], respostas: [], votos: [] };
+  return memoria || { sessoes: [], atividades: [], etiquetas: [], participantes: [], respostas: [], votos: [], quiz_respostas: [] };
 }
 function gravar(db) {
   // como no banco: voto de resposta apagada some junto (on delete cascade)
   const existe = new Set(db.respostas.map((r) => r.id));
   db.votos = (db.votos || []).filter((v) => existe.has(v.resposta_id));
+  const perguntas = new Set(db.atividades.map((a) => a.id));
+  db.quiz_respostas = (db.quiz_respostas || []).filter((q) => perguntas.has(q.atividade_id));
   memoria = db;
   try { localStorage.setItem(CHAVE, JSON.stringify(db)); } catch { /* fica só na memória */ }
 }
 const agora = () => new Date().toISOString();
 const espera = () => new Promise((r) => setTimeout(r, 60)); // simula rede
 
-const PUBLICOS = ['id', 'nome', 'cliente', 'codigo', 'visual', 'status', 'atividade_foco', 'envio_aberto', 'envio_prazo', 'tempo_resposta_seg', 'visualizacao', 'votacao_aberta', 'votacao_prazo', 'tempo_votacao_seg', 'resultado_visivel', 'resumo_visivel', 'resumo_visao', 'limite_caracteres', 'rotulo_atividade'];
+const PUBLICOS = ['id', 'nome', 'cliente', 'codigo', 'tipo', 'visual', 'status', 'atividade_foco', 'envio_aberto', 'envio_prazo', 'tempo_resposta_seg', 'visualizacao', 'votacao_aberta', 'votacao_prazo', 'tempo_votacao_seg', 'resultado_visivel', 'resumo_visivel', 'resumo_visao', 'limite_caracteres', 'rotulo_atividade'];
 // o que passa para a cópia de uma sessão (além de perguntas e etiquetas)
-const COPIADOS = ['visual', 'tempo_resposta_seg', 'visualizacao', 'tempo_votacao_seg', 'resumo_visao', 'limite_caracteres', 'rotulo_atividade'];
+const COPIADOS = ['tipo', 'visual', 'tempo_resposta_seg', 'visualizacao', 'tempo_votacao_seg', 'resumo_visao', 'limite_caracteres', 'rotulo_atividade'];
 export const MAX_VOTOS = 3;
 const TEMPO_PADRAO = 480; // 8 minutos
 // passou do prazo e da tolerância de quem ainda estava escrevendo
@@ -46,8 +49,14 @@ const esgotado = (s) => Boolean(s.envio_prazo) && Date.now() >= Date.parse(s.env
 const temVotos = (db, s) => db.votos.some((v) => v.atividade_id === s.atividade_foco);
 // O top 3 aparece quando o facilitador revela ou assim que o tempo da votação acaba
 // (mesmo que o painel ainda não tenha fechado a votação), desde que alguém tenha votado.
+// No quiz, também quando o tempo acaba ou todo mundo já respondeu (sem depender do painel).
+const quizRevelado = (db, s) => s.tipo === 'quiz' && s.envio_aberto && Boolean(s.atividade_foco) && (
+  (s.envio_prazo && Date.now() >= Date.parse(s.envio_prazo) + TOLERANCIA_QUIZ_MS)
+  || db.quiz_respostas.filter((q) => q.atividade_id === s.atividade_foco && q.teste === s.modo_teste).length
+    >= Math.max(1, db.participantes.filter((p) => p.sessao_id === s.id && String(p.nome || '').trim()).length));
 const resultadoAtivo = (db, s) => Boolean(s.resultado_visivel
-  || (s.votacao_aberta && s.votacao_prazo && Date.now() >= Date.parse(s.votacao_prazo) && temVotos(db, s)));
+  || (s.votacao_aberta && s.votacao_prazo && Date.now() >= Date.parse(s.votacao_prazo) && temVotos(db, s))
+  || quizRevelado(db, s));
 const publicaDe = (db, s) => ({ ...Object.fromEntries(PUBLICOS.map((k) => [k, s[k]])), resultado_visivel: resultadoAtivo(db, s) });
 
 // As mais votadas da pergunta em foco: posição 1 a 3, com empates (1, 2, 2, 4…).
@@ -61,6 +70,40 @@ function topPrioridades(db, s, atividadeId = s.atividade_foco) {
     .filter((r) => r.posicao <= 3);
 }
 const porOrdem = (a, b) => a.ordem - b.ordem;
+// perguntas para o celular e o telão: sem a alternativa certa
+const publicas = (db, s) => db.atividades.filter((a) => a.sessao_id === s.id).sort(porOrdem)
+  .map(({ correta, ...a }) => ({ ...a, opcoes: a.opcoes || [] }));
+
+// ---------- Quiz (mesmas regras de 005_quiz.sql) ----------
+const comNome = (db, s) => db.participantes.filter((p) => p.sessao_id === s.id && String(p.nome || '').trim());
+const rankingDe = (db, s) => rankingQuiz({ participantes: comNome(db, s), respostas: db.quiz_respostas.filter((q) => q.sessao_id === s.id), teste: s.modo_teste });
+const topQuiz = (db, s, n) => rankingDe(db, s).slice(0, n).map(({ nome, pontos, acertos, posicao }) => ({ nome, pontos, acertos, posicao }));
+const fimDoQuiz = (s) => Boolean(s.resumo_visivel) || s.status === 'encerrada';
+function quizParticipante(db, s, pid) {
+  const eu = db.participantes.find((p) => p.sessao_id === s.id && p.id === pid);
+  const minha = db.quiz_respostas.find((q) => q.atividade_id === s.atividade_foco && q.participante_id === pid && q.teste === s.modo_teste);
+  const foco = db.atividades.find((a) => a.id === s.atividade_foco);
+  const linha = rankingDe(db, s).find((r) => r.id === pid);
+  return {
+    nome: eu?.nome || null,
+    minha: minha ? { opcao: minha.opcao, ...(resultadoAtivo(db, s) ? { correta: minha.correta, pontos: minha.pontos } : {}) } : null,
+    correta: resultadoAtivo(db, s) ? foco?.correta ?? null : null,
+    placar: (resultadoAtivo(db, s) || fimDoQuiz(s)) && linha ? { pontos: linha.pontos, acertos: linha.acertos, posicao: linha.posicao } : null,
+    jogadores: comNome(db, s).length,
+    ranking: fimDoQuiz(s) ? topQuiz(db, s, 10) : null,
+  };
+}
+function quizTelao(db, s) {
+  const foco = db.atividades.find((a) => a.id === s.atividade_foco);
+  const daPergunta = db.quiz_respostas.filter((q) => q.atividade_id === s.atividade_foco && q.teste === s.modo_teste);
+  return {
+    jogadores: comNome(db, s).sort((a, b) => a.criado_em.localeCompare(b.criado_em)).map((p) => p.nome),
+    respondidas: daPergunta.length,
+    correta: resultadoAtivo(db, s) ? foco?.correta ?? null : null,
+    distribuicao: resultadoAtivo(db, s) && foco ? (foco.opcoes || []).map((_, i) => daPergunta.filter((q) => q.opcao === i).length) : null,
+    ranking: fimDoQuiz(s) ? topQuiz(db, s, 10) : resultadoAtivo(db, s) ? topQuiz(db, s, 5) : null,
+  };
+}
 
 // Números da sessão para o resumo geral (sem ensaio fora do ensaio, sem respostas ocultas).
 function resumo(db, s) {
@@ -97,6 +140,7 @@ function novaSessao(db, dados) {
     cliente: dados.cliente ?? m.cliente,
     data: dados.data || null,
     codigo,
+    tipo: m.tipo || 'dinamica',
     chave_telao: uid(),
     visual: { ...m.visual },
     status: 'rascunho',
@@ -104,7 +148,8 @@ function novaSessao(db, dados) {
     atividade_foco: null,
     envio_aberto: false,
     envio_prazo: null,
-    tempo_resposta_seg: TEMPO_PADRAO,
+    envio_inicio: null,
+    tempo_resposta_seg: m.tempo_resposta_seg ?? TEMPO_PADRAO,
     visualizacao: 'postits', // como o telão mostra as respostas depois que o envio fecha
     votacao_aberta: false,
     votacao_prazo: null,
@@ -117,7 +162,7 @@ function novaSessao(db, dados) {
     criado_em: agora(),
   };
   db.sessoes.push(s);
-  m.atividades.forEach((a, i) => db.atividades.push({ id: uid(), sessao_id: s.id, ordem: i + 1, formato: 'mural', ...a }));
+  m.atividades.forEach((a, i) => db.atividades.push({ id: uid(), sessao_id: s.id, ordem: i + 1, formato: 'mural', opcoes: [], correta: null, ...a, ...(a.opcoes ? { opcoes: [...a.opcoes] } : {}) }));
   m.etiquetas.forEach((e, i) => db.etiquetas.push({ id: uid(), sessao_id: s.id, ordem: i + 1, ...e }));
   return s;
 }
@@ -165,8 +210,9 @@ export const backend = {
     return {
       agora: agora(),
       sessao: publicaDe(db, s),
-      atividades: db.atividades.filter((a) => a.sessao_id === s.id).sort(porOrdem),
+      atividades: publicas(db, s),
       etiquetas: db.etiquetas.filter((e) => e.sessao_id === s.id).sort(porOrdem),
+      quiz: s.tipo === 'quiz' ? quizParticipante(db, s, participanteId) : null,
       minhas: db.respostas
         .filter((r) => r.sessao_id === s.id && r.participante_id === participanteId)
         .sort((a, b) => b.criado_em.localeCompare(a.criado_em)),
@@ -232,6 +278,56 @@ export const backend = {
     return r;
   },
 
+  // Quiz: a pessoa coloca o nome que vai aparecer no ranking.
+  async salvarNome({ codigo, participanteId, nome }) {
+    await espera();
+    const db = ler();
+    const s = db.sessoes.find((x) => x.codigo === normalizarCodigo(codigo));
+    const n = String(nome || '').trim().replace(/\s+/g, ' ').slice(0, 40);
+    if (!s || s.status === 'arquivada') throw new Error('Sessão não encontrada.');
+    if (!participanteId) throw new Error('Entre na sessão de novo pelo QR code.');
+    if (n.length < 2) throw new Error('Escreva seu nome (pelo menos 2 letras).');
+    if (db.participantes.some((p) => p.sessao_id === s.id && p.id !== participanteId && String(p.nome || '').toLowerCase() === n.toLowerCase())) {
+      throw new Error('Já tem alguém com esse nome. Acrescente o sobrenome ou uma inicial.');
+    }
+    const p = db.participantes.find((x) => x.sessao_id === s.id && x.id === participanteId);
+    if (p) Object.assign(p, { nome: n, visto_em: agora() });
+    else db.participantes.push({ id: participanteId, sessao_id: s.id, nome: n, criado_em: agora(), visto_em: agora() });
+    gravar(db);
+    avisar(s.id, 'participantes');
+    return { nome: n };
+  },
+
+  // Quiz: resposta da pergunta em foco (uma vez só).
+  async responderQuiz({ codigo, participanteId, atividadeId, opcao }) {
+    await espera();
+    const db = ler();
+    const s = db.sessoes.find((x) => x.codigo === normalizarCodigo(codigo));
+    if (!s || s.tipo !== 'quiz') throw new Error('Quiz não encontrado.');
+    if (s.status === 'encerrada' || s.status === 'arquivada') throw new Error('Este quiz já foi encerrado.');
+    if (!s.envio_aberto || s.atividade_foco !== atividadeId) throw new Error('Esta pergunta já fechou.');
+    if (s.envio_prazo && Date.now() >= Date.parse(s.envio_prazo) + TOLERANCIA_QUIZ_MS) throw new Error('O tempo acabou.');
+    if (resultadoAtivo(db, s)) throw new Error('Esta pergunta já fechou.');
+    const a = db.atividades.find((x) => x.id === atividadeId && x.sessao_id === s.id);
+    if (!a) throw new Error('Pergunta não encontrada.');
+    if (!Number.isInteger(opcao) || opcao < 0 || opcao >= (a.opcoes || []).length) throw new Error('Escolha uma das alternativas.');
+    if (!db.participantes.some((p) => p.sessao_id === s.id && p.id === participanteId && String(p.nome || '').trim())) throw new Error('Coloque seu nome antes de responder.');
+    if (db.quiz_respostas.some((q) => q.atividade_id === atividadeId && q.participante_id === participanteId && q.teste === s.modo_teste)) throw new Error('Você já respondeu esta pergunta.');
+    const ms = Math.max(0, Date.now() - Date.parse(s.envio_inicio || agora()));
+    const acertou = a.correta !== null && a.correta !== undefined && opcao === a.correta;
+    db.quiz_respostas.push({
+      id: uid(), sessao_id: s.id, atividade_id: atividadeId, participante_id: participanteId, opcao,
+      correta: acertou, pontos: pontosQuiz(acertou, ms, s.tempo_resposta_seg), tempo_ms: ms, teste: s.modo_teste, criado_em: agora(),
+    });
+    // última resposta que faltava: a resposta certa vai para o telão e os celulares na hora
+    const fechou = quizRevelado(db, s);
+    if (fechou) Object.assign(s, { resultado_visivel: true, envio_aberto: false, envio_prazo: null, envio_inicio: null });
+    gravar(db);
+    avisar(s.id, 'quiz_respostas');
+    if (fechou) avisar(s.id, 'sessoes');
+    return { opcao };
+  },
+
   async telao(codigo, chave) {
     await espera();
     const db = ler();
@@ -243,15 +339,16 @@ export const backend = {
     return {
       agora: agora(),
       sessao: publicaDe(db, s),
-      atividades: db.atividades.filter((a) => a.sessao_id === s.id).sort(porOrdem),
+      atividades: publicas(db, s),
       etiquetas: db.etiquetas.filter((e) => e.sessao_id === s.id).sort(porOrdem),
+      quiz: s.tipo === 'quiz' ? quizTelao(db, s) : null,
       respostas: daSessao.filter((r) => r.atividade_id === s.atividade_foco).sort((a, b) => b.criado_em.localeCompare(a.criado_em)),
       total_respostas: daSessao.length,
       conectados: conectados(db, s.id),
       // só quantas pessoas votaram: o resultado fica no painel
       votantes: new Set(db.votos.filter((v) => v.atividade_id === s.atividade_foco).map((v) => v.participante_id)).size,
       top: resultadoAtivo(db, s) ? topPrioridades(db, s) : [],
-      resumo: s.resumo_visivel ? resumo(db, s) : null,
+      resumo: s.resumo_visivel && s.tipo !== 'quiz' ? resumo(db, s) : null,
     };
   },
 
@@ -293,7 +390,7 @@ export const backend = {
     db.etiquetas = db.etiquetas.filter((e) => e.sessao_id !== s.id);
     for (const k of COPIADOS) s[k] = structuredClone(o[k]);
     db.atividades.filter((a) => a.sessao_id === id).sort(porOrdem).forEach((a) => db.atividades.push(
-      { id: uid(), sessao_id: s.id, ordem: a.ordem, formato: a.formato, titulo: a.titulo, texto_apoio: a.texto_apoio || '' }));
+      { id: uid(), sessao_id: s.id, ordem: a.ordem, formato: a.formato, titulo: a.titulo, texto_apoio: a.texto_apoio || '', opcoes: [...(a.opcoes || [])], correta: a.correta ?? null }));
     db.etiquetas.filter((e) => e.sessao_id === id).sort(porOrdem).forEach((e) => db.etiquetas.push(
       { id: uid(), sessao_id: s.id, ordem: e.ordem, nome: e.nome, cor: e.cor }));
     gravar(db);
@@ -311,6 +408,8 @@ export const backend = {
       etiquetas: db.etiquetas.filter((e) => e.sessao_id === id).sort(porOrdem),
       respostas: db.respostas.filter((r) => r.sessao_id === id).sort((a, b) => b.criado_em.localeCompare(a.criado_em)),
       votos: db.votos.filter((v) => v.sessao_id === id),
+      quiz_respostas: db.quiz_respostas.filter((q) => q.sessao_id === id),
+      participantes: db.participantes.filter((p) => p.sessao_id === id).map(({ id: pid, nome, criado_em }) => ({ id: pid, nome, criado_em })),
       conectados: conectados(db, id),
     };
   },
@@ -345,10 +444,11 @@ export const backend = {
       const segV = s.tempo_votacao_seg ?? 60;
       s.votacao_prazo = segV > 0 ? new Date(Date.now() + segV * 1000).toISOString() : null;
     }
-    if (!s.envio_aberto) s.envio_prazo = null;
+    if (!s.envio_aberto) { s.envio_prazo = null; s.envio_inicio = null; }
     else if (!antes.envio_aberto || antes.atividade_foco !== s.atividade_foco) {
       const seg = s.tempo_resposta_seg ?? TEMPO_PADRAO;
       s.envio_prazo = seg > 0 ? new Date(Date.now() + seg * 1000).toISOString() : null;
+      s.envio_inicio = agora();
     }
     gravar(db);
     avisar(id, 'sessoes');
@@ -358,14 +458,14 @@ export const backend = {
   async excluirSessao(id) {
     const db = ler();
     db.sessoes = db.sessoes.filter((s) => s.id !== id);
-    for (const t of ['atividades', 'etiquetas', 'participantes', 'respostas', 'votos']) db[t] = db[t].filter((x) => x.sessao_id !== id);
+    for (const t of ['atividades', 'etiquetas', 'participantes', 'respostas', 'votos', 'quiz_respostas']) db[t] = db[t].filter((x) => x.sessao_id !== id);
     gravar(db);
   },
 
   async salvarAtividade(a) {
     const db = ler();
     if (a.id) Object.assign(db.atividades.find((x) => x.id === a.id) || {}, a);
-    else db.atividades.push({ id: uid(), formato: 'mural', texto_apoio: '', ...a });
+    else db.atividades.push({ id: uid(), formato: 'mural', texto_apoio: '', opcoes: [], correta: null, ...a });
     gravar(db);
     avisar(a.sessao_id, 'atividades');
   },
@@ -415,6 +515,7 @@ export const backend = {
   async limparEnsaio(sessaoId) {
     const db = ler();
     db.respostas = db.respostas.filter((r) => !(r.sessao_id === sessaoId && r.teste));
+    db.quiz_respostas = db.quiz_respostas.filter((q) => !(q.sessao_id === sessaoId && q.teste));
     db.participantes = db.participantes.filter((p) => p.sessao_id !== sessaoId);
     gravar(db);
     avisar(sessaoId, 'respostas');

@@ -45,6 +45,12 @@ export const backend = {
   votar: ({ codigo, participanteId, atividadeId, respostaIds }) =>
     rpc('votar', { p_codigo: normalizarCodigo(codigo), p_participante: participanteId, p_atividade: atividadeId, p_respostas: respostaIds }),
 
+  // Quiz: nome para o ranking e resposta da pergunta em foco.
+  salvarNome: ({ codigo, participanteId, nome }) =>
+    rpc('quiz_nome', { p_codigo: normalizarCodigo(codigo), p_participante: participanteId, p_nome: nome }),
+  responderQuiz: ({ codigo, participanteId, atividadeId, opcao }) =>
+    rpc('responder_quiz', { p_codigo: normalizarCodigo(codigo), p_participante: participanteId, p_atividade: atividadeId, p_opcao: opcao }),
+
   telao: (codigo, chave) =>
     /^[0-9a-f-]{36}$/i.test(chave || '') ? rpc('telao_estado', { p_codigo: normalizarCodigo(codigo), p_chave: chave }) : Promise.resolve(null),
 
@@ -88,9 +94,11 @@ export const backend = {
       codigo: normalizarCodigo(dados.codigo) || gerarCodigo(),
       visual: m.visual,
       rotulo_atividade: m.rotulo_atividade,
+      ...(m.tipo ? { tipo: m.tipo } : {}),
+      ...(m.tempo_resposta_seg ? { tempo_resposta_seg: m.tempo_resposta_seg } : {}),
     }).select().single());
     await ok(sb.from('atividades').insert(m.atividades.map((a, i) => ({ ...a, sessao_id: s.id, ordem: i + 1 }))));
-    await ok(sb.from('etiquetas').insert(m.etiquetas.map((e, i) => ({ ...e, sessao_id: s.id, ordem: i + 1 }))));
+    if (m.etiquetas.length) await ok(sb.from('etiquetas').insert(m.etiquetas.map((e, i) => ({ ...e, sessao_id: s.id, ordem: i + 1 }))));
     return s;
   },
 
@@ -98,12 +106,13 @@ export const backend = {
   async duplicarSessao(id) {
     const [o, atividades, etiquetas] = await Promise.all([
       ok(sb.from('sessoes').select('*').eq('id', id).single()),
-      ok(sb.from('atividades').select('ordem, formato, titulo, texto_apoio').eq('sessao_id', id).order('ordem')),
+      ok(sb.from('atividades').select('ordem, formato, titulo, texto_apoio, opcoes, correta').eq('sessao_id', id).order('ordem')),
       ok(sb.from('etiquetas').select('ordem, nome, cor').eq('sessao_id', id).order('ordem')),
     ]);
     const s = await ok(sb.from('sessoes').insert({
       nome: `${o.nome} (cópia)`,
       cliente: o.cliente,
+      tipo: o.tipo || 'dinamica',
       codigo: gerarCodigo(),
       visual: o.visual,
       tempo_resposta_seg: o.tempo_resposta_seg,
@@ -125,16 +134,18 @@ export const backend = {
 
   async carregarSessao(id) {
     const desde = new Date(Date.now() - ONLINE_MS).toISOString();
-    const [sessao, atividades, etiquetas, respostas, votos, online] = await Promise.all([
+    const [sessao, atividades, etiquetas, respostas, votos, online, quiz_respostas, participantes] = await Promise.all([
       ok(sb.from('sessoes').select('*').eq('id', id).maybeSingle()),
       ok(sb.from('atividades').select('*').eq('sessao_id', id).order('ordem')),
       ok(sb.from('etiquetas').select('*').eq('sessao_id', id).order('ordem')),
       ok(sb.from('respostas').select('*').eq('sessao_id', id).order('criado_em', { ascending: false }).limit(5000)),
       ok(sb.from('votos').select('atividade_id, resposta_id, participante_id').eq('sessao_id', id).limit(20000)),
       sb.from('participantes').select('id', { count: 'exact', head: true }).eq('sessao_id', id).gte('visto_em', desde),
+      ok(sb.from('quiz_respostas').select('atividade_id, participante_id, opcao, correta, pontos, tempo_ms, teste, criado_em').eq('sessao_id', id).limit(20000)),
+      ok(sb.from('participantes').select('id, nome, criado_em').eq('sessao_id', id).not('nome', 'is', null).limit(5000)),
     ]);
     if (!sessao) return null;
-    return { sessao, atividades, etiquetas, respostas, votos, conectados: online.count ?? 0 };
+    return { sessao, atividades, etiquetas, respostas, votos, quiz_respostas, participantes, conectados: online.count ?? 0 };
   },
 
   async atualizarSessao(id, patch) {

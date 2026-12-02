@@ -6,6 +6,8 @@ import { idParticipante, guardar, fmtHora, plural } from '../lib/util.js';
 import { varsVisual, varsEtiqueta } from '../lib/visual.js';
 import { Assinatura, Carregando, MarcaCliente } from './comum.js';
 import { Prioridades } from './resultados.js';
+import { QuizParticipante } from './quiz.js';
+import { acordarQuiz } from '../lib/quiz.js';
 import { useDesvio, useRestante, envioAberto, fmtTempo, prazoFinal } from '../lib/cronometro.js';
 
 // Ilustrações da espera entre uma pergunta e outra, alternando menina, cachorro e menino.
@@ -24,12 +26,12 @@ function ilustracao(ordem) {
 
 // Novas respostas dos outros não mudam a tela do participante: só ouve
 // mudanças de sessão, atividades e etiquetas (poupa a rede da sala).
-const soEstrutura = (ev) => ev.tabela !== 'respostas' && ev.tabela !== 'votos';
+const soEstrutura = (ev) => !['respostas', 'votos', 'quiz_respostas', 'participantes'].includes(ev.tabela);
 const MAX_VOTOS = 3;
 
 export function Participante({ codigo }) {
   const pid = useMemo(() => idParticipante(codigo), [codigo]);
-  const { dados, erro, recarregar } = useAoVivo(() => backend.entrar(codigo, pid), [codigo], { intervalo: 10000, filtro: soEstrutura });
+  const { dados, erro, recarregar } = useAoVivo(() => backend.entrar(codigo, pid), [codigo], { intervalo: 10000, filtro: soEstrutura, acordarEm: acordarQuiz });
   const desvio = useDesvio(dados?.agora);
   const restante = useRestante(dados?.sessao?.envio_aberto ? dados.sessao.envio_prazo : null, desvio);
   const restanteFinal = useRestante(dados?.sessao?.envio_aberto ? prazoFinal(dados.sessao.envio_prazo) : null, desvio);
@@ -50,6 +52,10 @@ export function Participante({ codigo }) {
         <h1>Sessão não encontrada</h1>
         <p class="suave">Aponte a câmera do celular para o QR code que está no telão.</p>
       </div><${Assinatura} /></main>`;
+  }
+
+  if (dados?.sessao?.tipo === 'quiz') {
+    return html`<${QuizParticipante} codigo=${codigo} pid=${pid} dados=${dados} erro=${erro} recarregar=${recarregar} />`;
   }
 
   const { sessao, atividades, etiquetas, minhas } = dados;

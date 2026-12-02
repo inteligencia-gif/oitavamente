@@ -7,6 +7,8 @@ import { varsVisual, varsEtiqueta } from '../lib/visual.js';
 import { Assinatura, Carregando, MarcaCliente, QR } from './comum.js';
 import { Cronometro, useDesvio, useRestante, envioAberto } from '../lib/cronometro.js';
 import { Postits, Nuvem, PorEtiqueta, Prioridades, ResumoNumeros, ResumoPrioridades } from './resultados.js';
+import { QuizTelao } from './quiz.js';
+import { acordarQuiz } from '../lib/quiz.js';
 
 const MAX_CARTOES = 60;
 
@@ -46,7 +48,7 @@ function useCaber(ref, chave) {
 }
 
 export function Telao({ codigo, chave }) {
-  const { dados, erro } = useAoVivo(() => backend.telao(codigo, chave), [codigo, chave], { intervalo: 5000 });
+  const { dados, erro } = useAoVivo(() => backend.telao(codigo, chave), [codigo, chave], { intervalo: 5000, acordarEm: acordarQuiz });
   const mural = useRef(null);
   const desvio = useDesvio(dados?.agora);
   const restante = useRestante(dados?.sessao?.envio_aberto ? dados.sessao.envio_prazo : null, desvio);
@@ -66,6 +68,8 @@ export function Telao({ codigo, chave }) {
       <div class="centro"><h1>Link do telão inválido</h1><p class="suave">Abra o telão pelo botão “Abrir telão” no painel do facilitador.</p><a class="btn btn-escuro" href="#/painel">Ir para o painel</a></div>
     </main>`;
   }
+
+  if (dados.sessao?.tipo === 'quiz') return html`<${QuizTelao} dados=${dados} erro=${erro} />`;
 
   const { sessao, atividades, etiquetas, respostas, conectados, total_respostas, votantes = 0 } = dados;
   const votando = Boolean(sessao.votacao_aberta && sessao.atividade_foco && restanteVoto !== 0);

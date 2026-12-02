@@ -3,6 +3,7 @@ import { VISUAL_PADRAO } from './visual.js';
 // Modelos para começar uma sessão. O texto de cada problemática é editado no painel.
 export const MODELOS = {
   cooperar: {
+    titulo: 'Método Cooperar',
     nome: 'Método Cooperar de Atendimento',
     descricao: '11 problemáticas, uma pergunta para cada, etiquetas “Na agência” e “Na cooperativa”',
     cliente: 'Unicred',
@@ -18,6 +19,7 @@ export const MODELOS = {
     })),
   },
   branco: {
+    titulo: 'Em branco',
     nome: 'Nova dinâmica',
     descricao: 'Uma pergunta e duas etiquetas para editar',
     cliente: '',
@@ -28,6 +30,24 @@ export const MODELOS = {
       { nome: 'Etiqueta 2', cor: '#7ED99A' },
     ],
     atividades: [{ titulo: 'Escreva aqui a pergunta', texto_apoio: '' }],
+  },
+  quiz: {
+    titulo: 'Quiz',
+    tipo: 'quiz',
+    nome: 'Quiz da aula',
+    descricao: '5 perguntas de múltipla escolha, cada pessoa entra com o nome e no fim sai o ranking',
+    cliente: '',
+    rotulo_atividade: 'Pergunta',
+    tempo_resposta_seg: 20,
+    visual: { ...VISUAL_PADRAO },
+    etiquetas: [],
+    atividades: Array.from({ length: 5 }, (_, i) => ({
+      formato: 'quiz',
+      titulo: `Pergunta ${i + 1}`,
+      texto_apoio: '',
+      opcoes: ['Alternativa A', 'Alternativa B', 'Alternativa C', 'Alternativa D'],
+      correta: 0,
+    })),
   },
 };
 

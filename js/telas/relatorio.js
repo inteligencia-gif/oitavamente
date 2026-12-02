@@ -8,6 +8,8 @@ import { varsEtiqueta } from '../lib/visual.js';
 import { CORES_ETIQUETA } from '../lib/modelos.js';
 import { MarcaOO } from '../lib/marca.js';
 import { Carregando } from './comum.js';
+import { RelatorioQuiz } from './relatorioQuiz.js';
+import { ehQuiz } from '../lib/quiz.js';
 
 const hoje = () => new Date().toLocaleDateString('pt-BR', { day: '2-digit', month: 'long', year: 'numeric' });
 const dataLonga = (d) => (d ? new Date(`${String(d).slice(0, 10)}T12:00:00`).toLocaleDateString('pt-BR', { day: '2-digit', month: 'long', year: 'numeric' }) : hoje());
@@ -20,7 +22,7 @@ export function Relatorio({ id }) {
       if (!usuario) { setEstado({ semLogin: true }); return; }
       try {
         const dados = await backend.carregarSessao(id);
-        setEstado(dados ? { rel: montarRelatorio(dados) } : { erro: 'Sessão não encontrada.' });
+        setEstado(dados ? { rel: montarRelatorio(dados), dados } : { erro: 'Sessão não encontrada.' });
       } catch (e) {
         setEstado({ erro: e.message });
       }
@@ -41,16 +43,18 @@ export function Relatorio({ id }) {
 
   const { rel } = estado;
   const { sessao, totais } = rel;
+  if (ehQuiz(estado.dados.sessao)) {
+    return html`<main class="relatorio">
+      <${BarraRelatorio} sessao=${sessao} />
+      <${RelatorioQuiz} dados=${estado.dados} dataLonga=${dataLonga} Cabecalho=${Cabecalho} />
+    </main>`;
+  }
   const rotulo = sessao.rotulo_atividade || 'Pergunta';
   const comVotos = rel.porAtividade.filter((x) => x.top.length);
   const maxAtv = Math.max(1, ...rel.porAtividade.map((x) => x.respostas.length));
 
   return html`<main class="relatorio">
-    <div class="rel-barra">
-      <a class="link-acao" href=${`#/painel/${sessao.id}`}>← Voltar ao painel</a>
-      <span class="suave">Na janela que abrir, escolha <b>Salvar como PDF</b>.</span>
-      <button class="btn btn-escuro" onClick=${() => window.print()}>Baixar PDF</button>
-    </div>
+    <${BarraRelatorio} sessao=${sessao} />
 
     ${rel.ensaio ? html`<p class="rel-aviso">Esta sessão ainda está em modo ensaio: o relatório mostra as respostas de teste.</p>` : null}
 
@@ -152,6 +156,14 @@ export function Relatorio({ id }) {
         : html`<p class="rel-intro">Nenhuma resposta nesta ${rotulo.toLowerCase()}.</p>`}
     </section>`)}
   </main>`;
+}
+
+function BarraRelatorio({ sessao }) {
+  return html`<div class="rel-barra">
+    <a class="link-acao" href=${`#/painel/${sessao.id}`}>← Voltar ao painel</a>
+    <span class="suave">Na janela que abrir, escolha <b>Salvar como PDF</b>.</span>
+    <button class="btn btn-escuro" onClick=${() => window.print()}>Baixar PDF</button>
+  </div>`;
 }
 
 function Cabecalho({ sessao }) {

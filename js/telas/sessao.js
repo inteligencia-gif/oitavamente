@@ -6,10 +6,13 @@ import { linkParticipante, linkTelao, fmtHora, plural, copiar, numerarParticipan
 import { varsEtiqueta, varsVisual, VISUAL_PADRAO } from '../lib/visual.js';
 import { CORES_ETIQUETA } from '../lib/modelos.js';
 import { exportarPlanilha } from '../lib/exportar.js';
-import { Carregando, QR } from './comum.js';
+import { exportarPlanilhaQuiz } from '../lib/exportarQuiz.js';
+import { Carregando, QR, Campo } from './comum.js';
 import { Cronometro, useRestante, prazoFinal } from '../lib/cronometro.js';
 import { TOLERANCIA_VOTO_MS } from '../lib/util.js';
 import { VISUALIZACOES } from './resultados.js';
+import { ConduzirQuiz, PerguntasQuiz } from './quiz.js';
+import { ehQuiz, TEMPO_QUIZ_PADRAO } from '../lib/quiz.js';
 
 const STATUS = { rascunho: 'Rascunho', ao_vivo: 'Ao vivo', encerrada: 'Encerrada', arquivada: 'Arquivada' };
 export const nomeStatus = (s) => STATUS[s] || s;
@@ -48,7 +51,7 @@ export function SessaoPainel({ id }) {
 
   const { sessao } = dados;
   const exportar = () => acao(async () => {
-    const n = await exportarPlanilha(dados, { incluirEnsaio: sessao.modo_teste });
+    const n = ehQuiz(sessao) ? await exportarPlanilhaQuiz(dados) : await exportarPlanilha(dados, { incluirEnsaio: sessao.modo_teste });
     setAviso({ texto: `Planilha gerada com ${plural(n, 'resposta', 'respostas')}.` });
   });
 
@@ -72,6 +75,7 @@ export function SessaoPainel({ id }) {
         <p class="suave">
           ${sessao.cliente ? `${sessao.cliente} · ` : ''}código <strong class="codigo">${sessao.codigo}</strong> ·
           <span class=${`selo selo-${sessao.status}`}>${nomeStatus(sessao.status)}</span>
+          ${ehQuiz(sessao) ? html` <span class="selo selo-quiz">Quiz</span>` : null}
         </p>
       </div>
       <div class="acoes">
@@ -91,7 +95,7 @@ export function SessaoPainel({ id }) {
     </nav>
 
     ${aba === 'conduzir'
-      ? html`<${Conduzir} dados=${dados} acao=${acao} />`
+      ? ehQuiz(sessao) ? html`<${ConduzirQuiz} dados=${dados} acao=${acao} />` : html`<${Conduzir} dados=${dados} acao=${acao} />`
       : html`<${Configurar} dados=${dados} acao=${acao} />`}
 
     ${aviso ? html`<div class=${`toast ${aviso.erro ? 'toast-erro' : ''}`} role="status">${aviso.texto}</div>` : null}
@@ -100,7 +104,7 @@ export function SessaoPainel({ id }) {
 
 function FaixaEnsaio({ dados, acao }) {
   const { sessao, respostas } = dados;
-  const n = respostas.filter((r) => r.teste).length;
+  const n = ehQuiz(sessao) ? (dados.quiz_respostas || []).filter((r) => r.teste).length : respostas.filter((r) => r.teste).length;
   const praValer = () => {
     if (!confirm(`Começar a dinâmica pra valer?\n\nAs ${n} respostas do ensaio serão apagadas e o telão volta para a tela de entrada. As próximas respostas entram nos dados finais.`)) return;
     acao(async () => {
@@ -397,36 +401,13 @@ function ItemModeracao({ r, etiqueta, numero, votos, posicao, acao }) {
 // ---------------------------------------------------------------- Configurar
 
 // Campo que salva ao sair (blur) e se atualiza com o banco quando não está em edição.
-function Campo({ valor, aoSalvar, tipo = 'text', multilinha = false, ...resto }) {
-  const [v, setV] = useState(valor ?? '');
-  const editando = useRef(false);
-  useEffect(() => { if (!editando.current) setV(valor ?? ''); }, [valor]);
-  const salvar = async (novo = v) => {
-    editando.current = false;
-    if (String(valor ?? '') === String(novo)) return;
-    const ok = await aoSalvar(novo);
-    if (ok === false) setV(valor ?? '');
-  };
-  const props = {
-    class: 'campo',
-    value: v,
-    onFocus: () => { editando.current = true; },
-    onInput: (e) => { editando.current = true; setV(e.currentTarget.value); },
-    onBlur: () => salvar(),
-    ...resto,
-  };
-  if (tipo === 'color') {
-    return html`<input type="color" ...${props} class="campo-cor" onBlur=${undefined} onChange=${(e) => salvar(e.currentTarget.value)} />`;
-  }
-  return multilinha ? html`<textarea ...${props}></textarea>` : html`<input type=${tipo} ...${props} />`;
-}
-
 function Configurar({ dados, acao }) {
   const { sessao, atividades, etiquetas, respostas } = dados;
   const visual = { ...VISUAL_PADRAO, ...(sessao.visual || {}) };
   const salvarSessao = (patch, ok = 'Salvo.') => acao(() => backend.atualizarSessao(sessao.id, patch), ok);
   const salvarVisual = (k, v) => salvarSessao({ visual: { ...visual, [k]: v } });
   const rotulo = sessao.rotulo_atividade;
+  const quiz = ehQuiz(sessao);
 
   const mover = (a, d) => {
     const b = atividades.find((x) => x.ordem === a.ordem + d);
@@ -461,6 +442,15 @@ function Configurar({ dados, acao }) {
         <label class="grupo-campo grupo-curto"><span class="rotulo-campo">Data</span>
           <${Campo} tipo="date" valor=${sessao.data || ''} aoSalvar=${(v) => salvarSessao({ data: v || null })} /></label>
       </div>
+      ${quiz ? html`<div class="linha-campos">
+        <label class="grupo-campo grupo-curto"><span class="rotulo-campo">Código de acesso</span>
+          <${Campo} valor=${sessao.codigo} maxlength="10" aoSalvar=${(v) => salvarSessao({ codigo: v }, 'Código alterado. Atualize o QR code nos slides.')} /></label>
+        <label class="grupo-campo grupo-curto"><span class="rotulo-campo">Tempo por pergunta (segundos)</span>
+          <${Campo} tipo="number" min="5" max="300" valor=${sessao.tempo_resposta_seg ?? TEMPO_QUIZ_PADRAO}
+            aoSalvar=${(v) => salvarSessao({ tempo_resposta_seg: Math.min(300, Math.max(5, parseInt(v, 10) || TEMPO_QUIZ_PADRAO)) }, 'Tempo salvo. Vale a partir da próxima pergunta.')} />
+          <span class="dica-campo">Acerto vale de 500 a 1000 pontos: quanto mais rápido, mais pontos.</span></label>
+      </div>` : null}
+      ${!quiz ? html`
       <div class="linha-campos">
         <label class="grupo-campo grupo-curto"><span class="rotulo-campo">Código de acesso</span>
           <${Campo} valor=${sessao.codigo} maxlength="10" aoSalvar=${(v) => salvarSessao({ codigo: v }, 'Código alterado. Atualize o QR code nos slides.')} /></label>
@@ -478,6 +468,7 @@ function Configurar({ dados, acao }) {
             aoSalvar=${(v) => salvarSessao({ tempo_votacao_seg: Math.min(30, Math.max(0, parseInt(v, 10) || 0)) * 60 }, 'Tempo de votação salvo. Vale a partir da próxima votação.')} />
           <span class="dica-campo">0 = sem cronômetro</span></label>
       </div>
+      ` : null}
     </section>
 
     <section class="cartao">
@@ -504,6 +495,7 @@ function Configurar({ dados, acao }) {
       </div>
     </section>
 
+    ${quiz ? html`<${PerguntasQuiz} sessao=${sessao} atividades=${atividades} acao=${acao} />` : html`
     <section class="cartao">
       <div class="cartao-cabeca">
         <h2>${rotulo}s <span class="suave">na ordem da dinâmica</span></h2>
@@ -543,6 +535,7 @@ function Configurar({ dados, acao }) {
       </ul>
       ${!etiquetas.length ? html`<p class="suave">Sem etiquetas, o participante só escreve e envia.</p>` : null}
     </section>
+    `}
 
     <section class="cartao">
       <h2>Modo e arquivo</h2>

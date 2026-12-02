@@ -3,7 +3,8 @@ import { backend } from '../backend/index.js';
 
 // Busca o estado, ouve os avisos de mudança da sessão e faz uma consulta
 // periódica de reserva (se o tempo real cair, a tela continua atualizando).
-export function useAoVivo(carregar, deps, { intervalo = 5000, filtro = () => true } = {}) {
+// acordarEm(dados): um horário (ms) em que vale buscar de novo na hora, como o fim do tempo de uma pergunta.
+export function useAoVivo(carregar, deps, { intervalo = 5000, filtro = () => true, acordarEm = null } = {}) {
   const [dados, setDados] = useState(undefined);
   const [erro, setErro] = useState(null);
   const ref = useRef({ carregar, filtro });
@@ -60,6 +61,13 @@ export function useAoVivo(carregar, deps, { intervalo = 5000, filtro = () => tru
       removeEventListener('online', buscar);
     };
   }, deps);
+
+  const quando = acordarEm && dados ? acordarEm(dados) : null;
+  useEffect(() => {
+    if (!quando) return undefined;
+    const t = setTimeout(recarregar, Math.max(0, quando - Date.now()) + 400);
+    return () => clearTimeout(t);
+  }, [quando]);
 
   return { dados, erro, recarregar };
 }
