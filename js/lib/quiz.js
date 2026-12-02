@@ -12,6 +12,18 @@ export const TOLERANCIA_QUIZ_MS = 2_000; // o toque do último instante ainda va
 
 export const ehQuiz = (sessao) => sessao?.tipo === 'quiz';
 
+// Bloco da pergunta (guardado em texto_apoio), ex.: "Bloco 1 · Preço". Vazio = sem bloco.
+export const blocoDe = (a) => String(a?.texto_apoio || '').trim();
+const comBloco = (a, texto) => (blocoDe(a) ? `${blocoDe(a)} · ${texto}` : texto);
+export const rotuloPergunta = (a, total) => comBloco(a, `Pergunta ${a.ordem} de ${total}`);
+
+// Ranking mostrado no meio do quiz (fim de um bloco): ainda há perguntas depois da atual.
+export function rankingParcial(sessao, atividades) {
+  if (!sessao?.resumo_visivel || sessao.status === 'encerrada') return false;
+  const foco = atividades.find((a) => a.id === sessao.atividade_foco);
+  return Boolean(foco && atividades.some((a) => a.ordem > foco.ordem));
+}
+
 // Acerto vale de 500 a 1000 pontos: 1000 na hora, caindo até 500 no fim do tempo.
 export function pontosQuiz(acertou, ms, tempoSeg) {
   if (!acertou) return 0;

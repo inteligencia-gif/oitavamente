@@ -1,6 +1,6 @@
 // Relatório do quiz: capa, ranking e o resultado de cada pergunta (A4, "Salvar como PDF").
 import { html } from '../html.js';
-import { LETRAS, CORES_ALTERNATIVA, rankingQuiz, numerosPergunta, fmtPontos } from '../lib/quiz.js';
+import { LETRAS, CORES_ALTERNATIVA, rankingQuiz, numerosPergunta, fmtPontos, blocoDe } from '../lib/quiz.js';
 import { plural } from '../lib/util.js';
 import { varsEtiqueta } from '../lib/visual.js';
 import { MarcaOO } from '../lib/marca.js';
@@ -69,7 +69,7 @@ export function RelatorioQuiz({ dados, dataLonga, Cabecalho }) {
       <div class="rel-quiz-perguntas">
         ${porPergunta.map((x) => html`<div key=${x.atividade.id} class="rel-quiz-pergunta">
           <div class="rel-quiz-pergunta-topo">
-            <h3><em>Pergunta ${x.atividade.ordem}</em>${x.atividade.titulo}</h3>
+            <h3><em>${blocoDe(x.atividade) ? `${blocoDe(x.atividade)} · ` : ''}Pergunta ${x.atividade.ordem}</em>${x.atividade.titulo}</h3>
             ${x.respostas ? html`<span class="rel-quiz-acerto"><b>${pct(x.acertos, x.respostas)}%</b> acertaram</span>` : html`<span class="rel-quiz-acerto">Sem respostas</span>`}
           </div>
           <div class="rel-barras">

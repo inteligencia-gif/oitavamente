@@ -8,7 +8,7 @@ import { varsVisual } from '../lib/visual.js';
 import { useDesvio, useRestante } from '../lib/cronometro.js';
 import {
   LETRAS, CORES_ALTERNATIVA, MIN_ALTERNATIVAS, MAX_ALTERNATIVAS, TOLERANCIA_QUIZ_MS,
-  rankingQuiz, numerosPergunta, fmtPontos,
+  rankingQuiz, numerosPergunta, fmtPontos, blocoDe, rotuloPergunta, rankingParcial,
 } from '../lib/quiz.js';
 import { Assinatura, MarcaCliente, QR, Campo } from './comum.js';
 
@@ -31,7 +31,10 @@ export function ConduzirQuiz({ dados, acao }) {
   const vendo = atividades.find((a) => a.id === ver) || foco || atividades[0];
   const respondidas = foco ? respostas.filter((r) => r.atividade_id === foco.id && Boolean(r.teste) === Boolean(teste)).length : 0;
   const jogadores = ranking.length;
-  const final = fimDoQuiz(sessao);
+  const parcial = rankingParcial(sessao, atividades);
+  const final = fimDoQuiz(sessao) && !parcial;
+  // última pergunta de um bloco: antes da próxima, o ranking até aqui
+  const fimDeBloco = Boolean(foco && proxima && blocoDe(foco) && blocoDe(proxima) !== blocoDe(foco));
 
   const atualizar = (patch, ok) => acao(() => backend.atualizarSessao(sessao.id, patch), ok);
   const focar = (a) => atualizar({
@@ -40,6 +43,7 @@ export function ConduzirQuiz({ dados, acao }) {
   }, `Pergunta ${a.ordem} no ar.`);
   const revelar = (ok = 'Resposta certa no telão.') => atualizar({ resultado_visivel: true }, ok);
   const rankingFinal = () => atualizar({ resumo_visivel: true }, 'Ranking final no telão.');
+  const rankingAteAqui = () => atualizar({ resumo_visivel: true }, 'Ranking até aqui no telão.');
 
   // Fim da pergunta: quando o tempo acaba (mais a margem do último toque) ou todo mundo
   // já respondeu, o painel mostra a resposta certa sozinho.
@@ -75,7 +79,10 @@ export function ConduzirQuiz({ dados, acao }) {
   const irProxima = proxima
     ? { texto: `Próxima: pergunta ${proxima.ordem} →`, fazer: () => focar(proxima) }
     : { texto: 'Mostrar o ranking final →', fazer: rankingFinal };
-  if (final) {
+  if (parcial) {
+    principal = irProxima;
+    secundarias = [{ texto: `Voltar à pergunta ${foco.ordem}`, fazer: () => atualizar({ resumo_visivel: false }, 'Telão de volta à pergunta.') }];
+  } else if (final) {
     secundarias = foco ? [{ texto: `Voltar à pergunta ${foco.ordem}`, fazer: () => atualizar({ resumo_visivel: false, status: 'ao_vivo' }, 'Telão de volta à pergunta.') }] : [];
   } else if (!foco) {
     principal = atividades[0] ? { texto: 'Começar: pergunta 1 →', fazer: () => focar(atividades[0]) } : null;
@@ -85,6 +92,9 @@ export function ConduzirQuiz({ dados, acao }) {
       <span class=${`quiz-painel-tempo ${restante <= 5 ? 'fim' : ''}`}>${restante === 0 ? 'Tempo!' : `${restante}s`}</span>
       ${restante > 0 ? html`<button class="link-acao" onClick=${maisDez}>+10 s</button>` : null}
     </span>` : null;
+  } else if (sessao.resultado_visivel && fimDeBloco) {
+    principal = { texto: `Fim do ${blocoDe(foco)}: mostrar o ranking →`, fazer: rankingAteAqui };
+    secundarias = [{ texto: irProxima.texto.replace(' →', ''), fazer: irProxima.fazer }, { texto: 'Reabrir a pergunta', fazer: () => atualizar({ envio_aberto: true }, 'Pergunta reaberta.') }];
   } else if (sessao.resultado_visivel) {
     principal = irProxima;
     secundarias = [{ texto: 'Reabrir a pergunta', fazer: () => atualizar({ envio_aberto: true }, 'Pergunta reaberta.') }];
@@ -96,25 +106,25 @@ export function ConduzirQuiz({ dados, acao }) {
   const etapas = [
     { id: 'aberta', nome: 'Respondendo', estado: sessao.envio_aberto ? 'ativa' : 'feita', info: `${respondidas} de ${jogadores}` },
     { id: 'certa', nome: 'Resposta certa', estado: sessao.resultado_visivel ? 'ativa' : 'pendente' },
-    { id: 'proxima', nome: proxima ? 'Próxima' : 'Ranking final', estado: 'pendente' },
+    { id: 'proxima', nome: fimDeBloco ? 'Ranking do bloco' : proxima ? 'Próxima' : 'Ranking final', estado: 'pendente' },
   ];
 
   return html`<div class="conduzir">
     <section class="cartao ao-vivo">
       <div class="ao-vivo-topo">
         <div class="ao-vivo-estado">
-          <span class="rotulo-campo">${final ? 'No telão agora' : foco ? `Pergunta ${foco.ordem} de ${atividades.length}` : 'No telão agora'}</span>
-          <strong>${final ? 'Ranking final do quiz' : foco ? foco.titulo : `Tela de entrada: ${plural(jogadores, 'pessoa já entrou', 'pessoas já entraram')}`}</strong>
+          <span class="rotulo-campo">${final || parcial ? 'No telão agora' : foco ? rotuloPergunta(foco, atividades.length) : 'No telão agora'}</span>
+          <strong>${parcial ? `Ranking até aqui${blocoDe(foco) ? ` (fim do ${blocoDe(foco)})` : ''}` : final ? 'Ranking final do quiz' : foco ? foco.titulo : `Tela de entrada: ${plural(jogadores, 'pessoa já entrou', 'pessoas já entraram')}`}</strong>
         </div>
         <div class="ao-vivo-secundarias">
-          ${!final && sessao.status !== 'rascunho' ? html`<button class="link-acao" onClick=${rankingFinal}>Ranking final</button>` : null}
+          ${!final && !parcial && sessao.status !== 'rascunho' ? html`<button class="link-acao" onClick=${rankingFinal}>Ranking final</button>` : null}
           ${foco ? html`<button class="link-acao" onClick=${() => atualizar({ atividade_foco: null, envio_aberto: false, resultado_visivel: false, resumo_visivel: false }, 'Telão na tela de entrada.')}>Mostrar QR code</button>` : null}
           ${sessao.status === 'ao_vivo' ? html`<button class="link-acao perigo" onClick=${() => {
             if (confirm('Encerrar o quiz? Os celulares passam a mostrar o ranking final.')) atualizar({ status: 'encerrada', envio_aberto: false }, 'Quiz encerrado.');
           }}>Encerrar quiz</button>` : null}
         </div>
       </div>
-      ${foco && !final ? html`<ol class="etapas" aria-label="Etapas da pergunta">
+      ${foco && !final && !parcial ? html`<ol class="etapas" aria-label="Etapas da pergunta">
         ${etapas.map((e, n) => html`<li key=${e.id} class=${`etapa ${e.estado}`}>
           <span class="etapa-marca">${e.estado === 'feita' ? '✓' : n + 1}</span>
           <span class="etapa-nome">${e.nome}</span>
@@ -134,10 +144,11 @@ export function ConduzirQuiz({ dados, acao }) {
       <section class="cartao roteiro">
         <h2>Perguntas <span class="suave">${atividades.length}</span></h2>
         <ol>
-          ${atividades.map((a) => {
+          ${atividades.map((a, i) => {
             const n = numerosPergunta(a, respostas, teste);
             const emFoco = a.id === sessao.atividade_foco;
-            return html`<li key=${a.id} class=${`roteiro-item ${emFoco ? 'em-foco' : ''} ${vendo?.id === a.id ? 'vendo' : ''}`}>
+            const novoBloco = blocoDe(a) && blocoDe(a) !== blocoDe(atividades[i - 1]);
+            return html`${novoBloco ? html`<li key=${`b-${a.id}`} class="roteiro-bloco">${blocoDe(a)}</li>` : null}<li key=${a.id} class=${`roteiro-item ${emFoco ? 'em-foco' : ''} ${vendo?.id === a.id ? 'vendo' : ''}`}>
               <button class="roteiro-ver" onClick=${() => setVer(a.id)}>
                 <span class="roteiro-num">${a.ordem}</span>
                 <span class="roteiro-titulo">${a.titulo}</span>
@@ -185,7 +196,7 @@ function DetalhePergunta({ atividade, respostas, teste }) {
   const n = numerosPergunta(atividade, respostas, teste);
   const opcoes = atividade.opcoes || [];
   return html`<section class="cartao">
-    <span class="rotulo-campo">Pergunta ${atividade.ordem}</span>
+    <span class="rotulo-campo">${blocoDe(atividade) ? `${blocoDe(atividade)} · ` : ''}Pergunta ${atividade.ordem}</span>
     <h2 class="quiz-detalhe-titulo">${atividade.titulo}</h2>
     <ul class="quiz-detalhe-opcoes">
       ${opcoes.map((o, i) => html`<li key=${i} class=${i === atividade.correta ? 'certa' : ''} style=${corDe(i)}>
@@ -216,7 +227,7 @@ export function PerguntasQuiz({ sessao, atividades, acao }) {
   const nova = () => {
     const ordem = (atividades.at(-1)?.ordem || 0) + 1;
     acao(() => backend.salvarAtividade({
-      sessao_id: sessao.id, ordem, formato: 'quiz', titulo: `Pergunta ${ordem}`, texto_apoio: '',
+      sessao_id: sessao.id, ordem, formato: 'quiz', titulo: `Pergunta ${ordem}`, texto_apoio: atividades.at(-1)?.texto_apoio || '',
       opcoes: ['Alternativa A', 'Alternativa B', 'Alternativa C', 'Alternativa D'], correta: 0,
     }), 'Pergunta adicionada.');
   };
@@ -257,6 +268,11 @@ export function PerguntasQuiz({ sessao, atividades, acao }) {
             <button class="icone perigo" title="Excluir" aria-label="Excluir pergunta" onClick=${() => excluir(a)}>×</button>
           </div>
         </div>
+        <label class="quiz-edicao-bloco">
+          <span>Bloco</span>
+          <${Campo} valor=${a.texto_apoio || ''} placeholder="Opcional. Ex.: Bloco 1 · Preço"
+            aoSalvar=${(v) => salvar(a, { texto_apoio: v.trim() }, v.trim() ? 'Bloco salvo.' : 'Pergunta sem bloco.')} />
+        </label>
         <ul class="quiz-edicao-opcoes" role="radiogroup" aria-label=${`Alternativas da pergunta ${a.ordem}`}>
           ${(a.opcoes || []).map((o, k) => html`<li key=${k} class=${k === a.correta ? 'certa' : ''} style=${corDe(k)}>
             <label class="quiz-certa" title="Marcar como certa">
@@ -287,6 +303,7 @@ export function QuizParticipante({ codigo, pid, dados, erro, recarregar }) {
   const restanteFinal = useRestante(sessao.envio_aberto ? prazoQuiz(sessao.envio_prazo) : null, desvio);
   const foco = atividades.find((a) => a.id === sessao.atividade_foco);
   const chaveNome = `oo-quiz-nome-${codigo}`;
+  const parcial = rankingParcial(sessao, atividades);
 
   // O nome fica guardado no celular: se o ensaio for limpo ou a página recarregar,
   // ele volta sozinho sem a pessoa precisar digitar de novo.
@@ -302,7 +319,7 @@ export function QuizParticipante({ codigo, pid, dados, erro, recarregar }) {
   if (!quiz.nome) {
     miolo = html`<${NomeQuiz} codigo=${codigo} pid=${pid} chave=${chaveNome} aoEntrar=${recarregar} sessao=${sessao} />`;
   } else if (fimDoQuiz(sessao)) {
-    miolo = html`<${FinalCelular} quiz=${quiz} total=${atividades.length} />`;
+    miolo = html`<${FinalCelular} quiz=${quiz} total=${parcial ? foco.ordem : atividades.length} parcial=${parcial} bloco=${blocoDe(foco)} />`;
   } else if (!foco) {
     miolo = html`<section class="espera">
       <img class="espera-ilustracao" src="assets/ilustracoes/cachorro-acenando.png?v=3" alt="" width="220" height="220" />
@@ -385,7 +402,7 @@ function PerguntaCelular({ foco, total, codigo, pid, restante, tempo, aoResponde
   const maximo = Math.max(tempo || 0, restante || 0, 1);
   return html`<section class="quiz-pergunta">
     <div class="quiz-pergunta-topo">
-      <span class="quiz-chapeu">Pergunta ${foco.ordem} de ${total}</span>
+      <span class="quiz-chapeu">${rotuloPergunta(foco, total)}</span>
       ${restante !== null ? html`<span class=${`quiz-segundos ${restante <= 5 ? 'fim' : ''}`}>${restante}</span>` : null}
     </div>
     ${restante !== null ? html`<div class="quiz-tempo"><i style=${{ width: `${Math.min(100, (restante / maximo) * 100)}%` }}></i></div>` : null}
@@ -420,10 +437,10 @@ function ResultadoCelular({ foco, quiz }) {
   </section>`;
 }
 
-function FinalCelular({ quiz, total }) {
+function FinalCelular({ quiz, total, parcial, bloco }) {
   const p = quiz.placar;
   return html`<section class="quiz-final-celular">
-    <span class="quiz-chapeu">Ranking final</span>
+    <span class="quiz-chapeu">${parcial ? `Ranking até aqui${bloco ? ` · fim do ${bloco}` : ''}` : 'Ranking final'}</span>
     ${p ? html`<div class="quiz-minha-posicao">
       <span class="quiz-minha-n">${p.posicao}º</span>
       <span>lugar de ${quiz.jogadores}</span>
@@ -436,7 +453,7 @@ function FinalCelular({ quiz, total }) {
         <span class="quiz-lista-pontos">${fmtPontos(r.pontos)}</span>
       </li>`)}
     </ol>` : null}
-    <p class="suave">Obrigado por jogar!</p>
+    <p class="suave">${parcial ? 'O quiz continua: a próxima pergunta aparece aqui.' : 'Obrigado por jogar!'}</p>
   </section>`;
 }
 
@@ -451,12 +468,14 @@ export function QuizTelao({ dados, erro }) {
   const jogadores = quiz.jogadores || [];
   const link = linkParticipante(sessao.codigo);
   const final = fimDoQuiz(sessao);
+  const parcial = rankingParcial(sessao, atividades);
   const revelado = Boolean(sessao.resultado_visivel && foco);
   const aberto = Boolean(foco && sessao.envio_aberto && restante !== 0);
 
   let miolo;
   if (final) {
-    miolo = html`<${PodioFinal} ranking=${quiz.ranking || []} total=${atividades.length} nome=${sessao.nome} />`;
+    miolo = html`<${PodioFinal} ranking=${quiz.ranking || []} total=${parcial ? foco.ordem : atividades.length}
+      nome=${parcial && blocoDe(foco) ? `Fim do ${blocoDe(foco)}` : sessao.nome} rotulo=${parcial ? 'Ranking até aqui' : 'Ranking final'} />`;
   } else if (!foco) {
     miolo = html`<section class="quiz-lobby">
       <div class="quiz-lobby-texto">
@@ -474,7 +493,7 @@ export function QuizTelao({ dados, erro }) {
     miolo = html`<section class=${`quiz-tela ${revelado ? 'revelado' : ''}`}>
       <div class="quiz-tela-cabeca">
         <div>
-          <div class="telao-rotulo">Pergunta ${foco.ordem} de ${atividades.length}
+          <div class="telao-rotulo">${rotuloPergunta(foco, atividades.length)}
             <span class=${`estado ${aberto || revelado ? 'estado-aberto' : 'estado-fechado'}`}>${revelado ? 'Resposta certa' : aberto ? 'Valendo' : 'Tempo esgotado'}</span>
           </div>
           <h1>${foco.titulo}</h1>
@@ -529,9 +548,9 @@ export function QuizTelao({ dados, erro }) {
 }
 
 // Pódio do 1º ao 3º (revelado do 3º para o 1º) e a lista do 4º ao 10º.
-function PodioFinal({ ranking, total, nome }) {
+function PodioFinal({ ranking, total, nome, rotulo = 'Ranking final' }) {
   if (!ranking.length) {
-    return html`<section class="quiz-podio-vazio"><h1>Ranking final</h1><p class="suave">Ninguém pontuou neste quiz.</p></section>`;
+    return html`<section class="quiz-podio-vazio"><h1>${rotulo}</h1><p class="suave">Ninguém pontuou neste quiz.</p></section>`;
   }
   const podio = ranking.slice(0, 3);
   const resto = ranking.slice(3);
@@ -539,7 +558,7 @@ function PodioFinal({ ranking, total, nome }) {
   const atraso = (i) => `${(podio.length - 1 - i) * 0.9}s`;
   return html`<section class="quiz-final">
     <div class="quiz-final-cabeca">
-      <span class="telao-rotulo">Ranking final</span>
+      <span class="telao-rotulo">${rotulo}</span>
       <h1>${nome}</h1>
     </div>
     <div class="quiz-podio">

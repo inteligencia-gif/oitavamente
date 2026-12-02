@@ -1,5 +1,5 @@
 import { fmtDataHora, fmtData } from './util.js';
-import { LETRAS, rankingQuiz, numerosPergunta } from './quiz.js';
+import { LETRAS, rankingQuiz, numerosPergunta, blocoDe } from './quiz.js';
 
 const pct = (n, t) => (t ? Math.round((n / t) * 100) : 0);
 const segundos = (ms) => Math.round((ms || 0) / 100) / 10;
@@ -32,6 +32,7 @@ export async function exportarPlanilhaQuiz({ sessao, atividades, quiz_respostas:
     const n = numerosPergunta(a, respostas, teste);
     const linha = {
       Nº: a.ordem,
+      Bloco: blocoDe(a),
       Pergunta: a.titulo,
       Alternativas: (a.opcoes || []).map((o, i) => `${LETRAS[i]}) ${o}`).join('  ·  '),
       'Resposta certa': a.correta !== null && a.correta !== undefined ? `${LETRAS[a.correta]}) ${a.opcoes?.[a.correta] ?? ''}` : '',
@@ -65,7 +66,7 @@ export async function exportarPlanilhaQuiz({ sessao, atividades, quiz_respostas:
   wg['!cols'] = [{ wch: 10 }, { wch: 36 }, { wch: 10 }, { wch: 9 }, { wch: 20 }, { wch: 12 }];
   XLSX.utils.book_append_sheet(wb, wg, 'Ranking');
   const wp = XLSX.utils.json_to_sheet(linhasPerguntas.length ? linhasPerguntas : [{ Pergunta: 'Nenhuma pergunta' }]);
-  wp['!cols'] = [{ wch: 5 }, { wch: 50 }, { wch: 60 }, { wch: 30 }, { wch: 12 }, { wch: 10 }, { wch: 12 }, ...Array.from({ length: maxOpcoes }, () => ({ wch: 13 })), { wch: 15 }];
+  wp['!cols'] = [{ wch: 5 }, { wch: 22 }, { wch: 50 }, { wch: 60 }, { wch: 30 }, { wch: 12 }, { wch: 10 }, { wch: 12 }, ...Array.from({ length: maxOpcoes }, () => ({ wch: 13 })), { wch: 15 }];
   XLSX.utils.book_append_sheet(wb, wp, 'Perguntas');
   const wr = XLSX.utils.json_to_sheet(linhasRespostas.length ? linhasRespostas : [{ Nome: 'Nenhuma resposta' }]);
   wr['!cols'] = [{ wch: 5 }, { wch: 50 }, { wch: 28 }, { wch: 30 }, { wch: 8 }, { wch: 8 }, { wch: 9 }, { wch: 20 }];
