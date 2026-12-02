@@ -1,4 +1,5 @@
 import { VISUAL_PADRAO } from './visual.js';
+import { TEMPO_QUIZ_PADRAO } from './quiz.js';
 
 // Modelos para começar uma sessão. O texto de cada problemática é editado no painel.
 export const MODELOS = {
@@ -38,7 +39,7 @@ export const MODELOS = {
     descricao: '5 perguntas de múltipla escolha, cada pessoa entra com o nome e no fim sai o ranking',
     cliente: '',
     rotulo_atividade: 'Pergunta',
-    tempo_resposta_seg: 20,
+    tempo_resposta_seg: TEMPO_QUIZ_PADRAO,
     visual: { ...VISUAL_PADRAO },
     etiquetas: [],
     atividades: Array.from({ length: 5 }, (_, i) => ({

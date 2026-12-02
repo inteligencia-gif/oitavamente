@@ -7,7 +7,7 @@ export const LETRAS = ['A', 'B', 'C', 'D', 'E', 'F'];
 export const CORES_ALTERNATIVA = ['#FFE45C', '#7DB8FF', '#7ED99A', '#FF8FBF', '#FFAA5C', '#B99BFF'];
 export const MIN_ALTERNATIVAS = 2;
 export const MAX_ALTERNATIVAS = 4;
-export const TEMPO_QUIZ_PADRAO = 20; // segundos por pergunta
+export const TEMPO_QUIZ_PADRAO = 59; // segundos por pergunta
 export const TOLERANCIA_QUIZ_MS = 2_000; // o toque do último instante ainda vale
 
 export const ehQuiz = (sessao) => sessao?.tipo === 'quiz';
