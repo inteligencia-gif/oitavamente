@@ -328,6 +328,26 @@ export const backend = {
     return { opcao };
   },
 
+  // Quiz: depois da resposta certa, a próxima pergunta; no fim do bloco ou do quiz, o ranking.
+  // Mesmas regras de quiz_avancar (supabase/migrations/006_quiz_avancar.sql).
+  async avancarQuiz({ codigo, atividadeId }) {
+    await espera();
+    const db = ler();
+    const s = db.sessoes.find((x) => x.codigo === normalizarCodigo(codigo));
+    if (!s || s.tipo !== 'quiz' || s.status === 'encerrada' || s.status === 'arquivada') return 'nada';
+    if (s.atividade_foco !== atividadeId || s.resumo_visivel || !resultadoAtivo(db, s)) return 'nada';
+    const lista = db.atividades.filter((a) => a.sessao_id === s.id).sort(porOrdem);
+    const atual = lista.find((a) => a.id === atividadeId);
+    const prox = lista.find((a) => a.ordem > atual.ordem);
+    const bloco = (a) => String(a?.texto_apoio || '').trim();
+    if (!prox || (bloco(atual) && bloco(prox) !== bloco(atual))) {
+      await backend.atualizarSessao(s.id, { resumo_visivel: true });
+      return prox ? 'bloco' : 'final';
+    }
+    await backend.atualizarSessao(s.id, { atividade_foco: prox.id, envio_aberto: true });
+    return 'proxima';
+  },
+
   async telao(codigo, chave) {
     await espera();
     const db = ler();

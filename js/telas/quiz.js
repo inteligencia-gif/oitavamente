@@ -7,7 +7,7 @@ import { guardar, plural, linkParticipante, copiar, linkTelao } from '../lib/uti
 import { varsVisual } from '../lib/visual.js';
 import { useDesvio, useRestante } from '../lib/cronometro.js';
 import {
-  LETRAS, CORES_ALTERNATIVA, MIN_ALTERNATIVAS, MAX_ALTERNATIVAS, TOLERANCIA_QUIZ_MS,
+  LETRAS, CORES_ALTERNATIVA, MIN_ALTERNATIVAS, MAX_ALTERNATIVAS, TOLERANCIA_QUIZ_MS, VERDE_CERTA, TEMPO_REVELACAO_SEG,
   rankingQuiz, numerosPergunta, fmtPontos, blocoDe, rotuloPergunta, rankingParcial,
 } from '../lib/quiz.js';
 import { Assinatura, MarcaCliente, QR, Campo } from './comum.js';
@@ -16,6 +16,32 @@ const corDe = (i) => ({ '--alt': CORES_ALTERNATIVA[i % CORES_ALTERNATIVA.length]
 const prazoQuiz = (prazo) => (prazo ? new Date(Date.parse(prazo) + TOLERANCIA_QUIZ_MS).toISOString() : null);
 const fimDoQuiz = (sessao) => Boolean(sessao.resumo_visivel) || sessao.status === 'encerrada';
 const pct = (n, t) => (t ? Math.round((n / t) * 100) : 0);
+const verde = { '--alt': VERDE_CERTA };
+
+// Depois da resposta certa, o quiz anda sozinho: conta TEMPO_REVELACAO_SEG e chama
+// avancarQuiz (próxima pergunta; no fim do bloco ou do quiz, o ranking). O telão e o
+// painel contam juntos; o banco só anda uma vez por pergunta. Devolve os segundos que faltam.
+function useAvancoAutomatico({ ativo, codigo, chave, atividadeId }) {
+  const [falta, setFalta] = useState(null);
+  useEffect(() => {
+    if (!ativo || !atividadeId || !chave) { setFalta(null); return undefined; }
+    const fim = Date.now() + TEMPO_REVELACAO_SEG * 1000;
+    let chamado = false;
+    const passo = () => {
+      const r = Math.max(0, Math.ceil((fim - Date.now()) / 1000));
+      setFalta(r);
+      if (r === 0 && !chamado) {
+        chamado = true;
+        backend.avancarQuiz({ codigo, chave, atividadeId }).catch(() => { chamado = false; });
+      }
+    };
+    passo();
+    const t = setInterval(passo, 250);
+    return () => clearInterval(t);
+  }, [ativo, atividadeId, chave]);
+  return falta;
+}
+const textoAvanco = (proxima, fimDeBloco) => (!proxima ? 'Ranking final' : fimDeBloco ? 'Ranking do bloco' : 'Próxima pergunta');
 
 // ================================================================ Painel: conduzir
 
@@ -46,27 +72,23 @@ export function ConduzirQuiz({ dados, acao }) {
   const rankingAteAqui = () => atualizar({ resumo_visivel: true }, 'Ranking até aqui no telão.');
 
   // Fim da pergunta: quando o tempo acaba (mais a margem do último toque) ou todo mundo
-  // já respondeu, o painel mostra a resposta certa sozinho.
+  // já respondeu, o banco já mostra a resposta certa no telão e nos celulares. O painel
+  // faz a mesma conta e não grava nada (uma aba esquecida não revela a pergunta seguinte).
   const restante = useRestante(sessao.envio_aberto ? sessao.envio_prazo : null);
   const restanteFinal = useRestante(sessao.envio_aberto ? prazoQuiz(sessao.envio_prazo) : null);
-  const revelado = useRef(null);
-  const todos = sessao.envio_aberto && jogadores > 0 && respondidas >= jogadores;
-  const chaveRodada = `${sessao.atividade_foco}|${sessao.envio_inicio || sessao.envio_prazo}`;
-  useEffect(() => {
-    if (!sessao.envio_aberto || revelado.current === chaveRodada || restanteFinal !== 0) return;
-    revelado.current = chaveRodada;
-    revelar('Tempo esgotado. Resposta certa no telão.');
-  }, [restanteFinal, sessao.envio_aberto, chaveRodada]);
-  // (efeito separado: o cronômetro muda a cada segundo e não pode cancelar esta espera)
-  useEffect(() => {
-    if (!todos || revelado.current === chaveRodada) return undefined;
-    const t = setTimeout(() => {
-      if (revelado.current === chaveRodada) return;
-      revelado.current = chaveRodada;
-      revelar('Todo mundo respondeu. Resposta certa no telão.');
-    }, 1500);
-    return () => clearTimeout(t);
-  }, [todos, chaveRodada]);
+  const todos = jogadores > 0 && respondidas >= jogadores;
+  const revelado = Boolean(foco) && !sessao.resumo_visivel
+    && (Boolean(sessao.resultado_visivel) || (sessao.envio_aberto && (restanteFinal === 0 || todos)));
+  const respondendo = Boolean(foco) && sessao.envio_aberto && !revelado;
+
+  const falta = useAvancoAutomatico({
+    ativo: revelado && sessao.status !== 'encerrada',
+    codigo: sessao.codigo, chave: sessao.chave_telao, atividadeId: foco?.id,
+  });
+  const reabrir = () => atualizar({
+    envio_aberto: true, resultado_visivel: false,
+    envio_prazo: new Date(Date.now() + (sessao.tempo_resposta_seg || 59) * 1000).toISOString(),
+  }, 'Pergunta reaberta.');
 
   const maisDez = () => {
     if (!sessao.envio_prazo) return;
@@ -76,8 +98,9 @@ export function ConduzirQuiz({ dados, acao }) {
   let principal = null;
   let secundarias = [];
   let cronometro = null;
+  const novoBloco = proxima && blocoDe(proxima) && blocoDe(proxima) !== blocoDe(foco);
   const irProxima = proxima
-    ? { texto: `Próxima: pergunta ${proxima.ordem} →`, fazer: () => focar(proxima) }
+    ? { texto: novoBloco ? `Começar o ${blocoDe(proxima)} →` : `Próxima: pergunta ${proxima.ordem} →`, fazer: () => focar(proxima) }
     : { texto: 'Mostrar o ranking final →', fazer: rankingFinal };
   if (parcial) {
     principal = irProxima;
@@ -86,26 +109,26 @@ export function ConduzirQuiz({ dados, acao }) {
     secundarias = foco ? [{ texto: `Voltar à pergunta ${foco.ordem}`, fazer: () => atualizar({ resumo_visivel: false, status: 'ao_vivo' }, 'Telão de volta à pergunta.') }] : [];
   } else if (!foco) {
     principal = atividades[0] ? { texto: 'Começar: pergunta 1 →', fazer: () => focar(atividades[0]) } : null;
-  } else if (sessao.envio_aberto) {
+  } else if (respondendo) {
     principal = { texto: 'Encerrar e mostrar a resposta', classe: 'btn-escuro', fazer: () => revelar() };
     cronometro = restante !== null ? html`<span class="ao-vivo-tempo">
       <span class=${`quiz-painel-tempo ${restante <= 5 ? 'fim' : ''}`}>${restante === 0 ? 'Tempo!' : `${restante}s`}</span>
       ${restante > 0 ? html`<button class="link-acao" onClick=${maisDez}>+10 s</button>` : null}
     </span>` : null;
-  } else if (sessao.resultado_visivel && fimDeBloco) {
+  } else if (revelado && fimDeBloco) {
     principal = { texto: `Fim do ${blocoDe(foco)}: mostrar o ranking →`, fazer: rankingAteAqui };
-    secundarias = [{ texto: irProxima.texto.replace(' →', ''), fazer: irProxima.fazer }, { texto: 'Reabrir a pergunta', fazer: () => atualizar({ envio_aberto: true }, 'Pergunta reaberta.') }];
-  } else if (sessao.resultado_visivel) {
-    principal = irProxima;
-    secundarias = [{ texto: 'Reabrir a pergunta', fazer: () => atualizar({ envio_aberto: true }, 'Pergunta reaberta.') }];
+    secundarias = [{ texto: irProxima.texto.replace(' →', ''), fazer: irProxima.fazer }, { texto: 'Reabrir a pergunta', fazer: reabrir }];
+  } else if (revelado) {
+    principal = proxima ? irProxima : { texto: 'Mostrar o ranking final →', fazer: rankingFinal };
+    secundarias = [{ texto: 'Reabrir a pergunta', fazer: reabrir }];
   } else {
     principal = { texto: 'Mostrar a resposta certa', fazer: () => revelar() };
-    secundarias = [{ texto: 'Reabrir a pergunta', fazer: () => atualizar({ envio_aberto: true }, 'Pergunta reaberta.') }, { texto: irProxima.texto.replace(' →', ''), fazer: irProxima.fazer }];
+    secundarias = [{ texto: 'Reabrir a pergunta', fazer: reabrir }, { texto: irProxima.texto.replace(' →', ''), fazer: irProxima.fazer }];
   }
 
   const etapas = [
-    { id: 'aberta', nome: 'Respondendo', estado: sessao.envio_aberto ? 'ativa' : 'feita', info: `${respondidas} de ${jogadores}` },
-    { id: 'certa', nome: 'Resposta certa', estado: sessao.resultado_visivel ? 'ativa' : 'pendente' },
+    { id: 'aberta', nome: 'Respondendo', estado: respondendo ? 'ativa' : 'feita', info: `${respondidas} de ${jogadores}` },
+    { id: 'certa', nome: 'Resposta certa', estado: revelado ? 'ativa' : 'pendente' },
     { id: 'proxima', nome: fimDeBloco ? 'Ranking do bloco' : proxima ? 'Próxima' : 'Ranking final', estado: 'pendente' },
   ];
 
@@ -134,6 +157,7 @@ export function ConduzirQuiz({ dados, acao }) {
       <div class="ao-vivo-acao">
         ${principal ? html`<button class=${`btn btn-grande-painel ${principal.classe || 'btn-primario'}`} onClick=${principal.fazer}>${principal.texto}</button>` : null}
         ${cronometro}
+        ${falta !== null ? html`<span class="ao-vivo-tempo quiz-avanco">${textoAvanco(proxima, fimDeBloco)} em ${falta}s</span>` : null}
         <div class="ao-vivo-links">
           ${secundarias.map((a) => html`<button key=${a.texto} class="link-acao" onClick=${a.fazer}>${a.texto}</button>`)}
         </div>
@@ -429,11 +453,11 @@ function ResultadoCelular({ foco, quiz }) {
     <div class="quiz-resultado-selo">${acertou ? '✓' : minha ? '×' : '–'}</div>
     <h1>${acertou ? 'Você acertou!' : minha ? 'Não foi dessa vez' : 'Você não respondeu a tempo'}</h1>
     ${acertou ? html`<p class="quiz-mais-pontos">+${fmtPontos(minha.pontos)} pontos</p>` : null}
-    ${certa !== null && certa !== undefined ? html`<div class="quiz-certa-era" style=${corDe(certa)}>
+    ${certa !== null && certa !== undefined ? html`<div class="quiz-certa-era" style=${verde}>
       <span class="quiz-letra">${LETRAS[certa]}</span>
       <span><small>Resposta certa</small>${foco.opcoes?.[certa]}</span>
     </div>` : null}
-    ${quiz.placar ? html`<p class="quiz-placar">Você está em <strong>${quiz.placar.posicao}º lugar</strong> de ${quiz.jogadores}, com ${fmtPontos(quiz.placar.pontos)} pontos.</p>` : null}
+    ${quiz.placar ? html`<p class="quiz-placar">Você soma <strong>${fmtPontos(quiz.placar.pontos)} pontos</strong> até aqui.</p>` : null}
   </section>`;
 }
 
@@ -459,7 +483,7 @@ function FinalCelular({ quiz, total, parcial, bloco }) {
 
 // ================================================================ Telão
 
-export function QuizTelao({ dados, erro }) {
+export function QuizTelao({ dados, erro, chave }) {
   const { sessao, atividades, conectados } = dados;
   const quiz = dados.quiz || {};
   const desvio = useDesvio(dados.agora);
@@ -471,11 +495,17 @@ export function QuizTelao({ dados, erro }) {
   const parcial = rankingParcial(sessao, atividades);
   const revelado = Boolean(sessao.resultado_visivel && foco);
   const aberto = Boolean(foco && sessao.envio_aberto && restante !== 0);
+  const proxima = foco ? atividades.find((a) => a.ordem > foco.ordem) : null;
+  const fimDeBloco = Boolean(foco && proxima && blocoDe(foco) && blocoDe(proxima) !== blocoDe(foco));
+  const falta = useAvancoAutomatico({
+    ativo: revelado && !final, codigo: sessao.codigo, chave, atividadeId: foco?.id,
+  });
 
   let miolo;
   if (final) {
     miolo = html`<${PodioFinal} ranking=${quiz.ranking || []} total=${parcial ? foco.ordem : atividades.length}
-      nome=${parcial && blocoDe(foco) ? `Fim do ${blocoDe(foco)}` : sessao.nome} rotulo=${parcial ? 'Ranking até aqui' : 'Ranking final'} />`;
+      nome=${parcial && blocoDe(foco) ? `Fim do ${blocoDe(foco)}` : sessao.nome} rotulo=${parcial ? 'Ranking até aqui' : 'Ranking final'}
+      soPodio=${!parcial} />`;
   } else if (!foco) {
     miolo = html`<section class="quiz-lobby">
       <div class="quiz-lobby-texto">
@@ -498,6 +528,7 @@ export function QuizTelao({ dados, erro }) {
           </div>
           <h1>${foco.titulo}</h1>
         </div>
+        ${revelado && falta !== null ? html`<div class="quiz-avanco-telao">${textoAvanco(proxima, fimDeBloco)} em <strong>${falta}s</strong></div>` : null}
         ${!revelado && restante !== null ? html`<div class=${`quiz-relogio ${restante <= 5 ? 'fim' : ''}`}>
           <strong>${restante}</strong><span>${restante === 0 ? 'tempo!' : 'segundos'}</span>
         </div>` : null}
@@ -507,7 +538,7 @@ export function QuizTelao({ dados, erro }) {
         <ul class=${`quiz-alternativas n${(foco.opcoes || []).length}`}>
           ${(foco.opcoes || []).map((o, i) => {
             const certa = revelado && i === quiz.correta;
-            return html`<li key=${i} class=${`quiz-alternativa ${certa ? 'certa' : revelado ? 'errada' : ''}`} style=${corDe(i)}>
+            return html`<li key=${i} class=${`quiz-alternativa ${certa ? 'certa' : revelado ? 'errada' : ''}`} style=${certa ? verde : corDe(i)}>
               <span class="quiz-letra">${LETRAS[i]}</span>
               <p>${o}</p>
               ${revelado ? html`<span class="quiz-alternativa-n">${certa ? '✓ ' : ''}${dist[i] || 0}<small>${pct(dist[i] || 0, totalDist)}%</small></span>` : null}
@@ -515,14 +546,6 @@ export function QuizTelao({ dados, erro }) {
             </li>`;
           })}
         </ul>
-        ${revelado && (quiz.ranking || []).length ? html`<aside class="quiz-parcial">
-          <h2>Ranking até aqui</h2>
-          <ol>${quiz.ranking.map((r, i) => html`<li key=${i} class=${`p${r.posicao}`} style=${{ '--atraso': `${i * 0.12}s` }}>
-            <span class="quiz-lista-pos">${r.posicao}º</span>
-            <span class="quiz-lista-nome">${r.nome}</span>
-            <span class="quiz-lista-pontos">${fmtPontos(r.pontos)}</span>
-          </li>`)}</ol>
-        </aside>` : null}
       </div>
     </section>`;
   }
@@ -548,12 +571,12 @@ export function QuizTelao({ dados, erro }) {
 }
 
 // Pódio do 1º ao 3º (revelado do 3º para o 1º) e a lista do 4º ao 10º.
-function PodioFinal({ ranking, total, nome, rotulo = 'Ranking final' }) {
+function PodioFinal({ ranking, total, nome, rotulo = 'Ranking final', soPodio = false }) {
   if (!ranking.length) {
     return html`<section class="quiz-podio-vazio"><h1>${rotulo}</h1><p class="suave">Ninguém pontuou neste quiz.</p></section>`;
   }
   const podio = ranking.slice(0, 3);
-  const resto = ranking.slice(3);
+  const resto = soPodio ? [] : ranking.slice(3);
   const ordem = [podio[1], podio[0], podio[2]].filter(Boolean); // 2º, 1º, 3º
   const atraso = (i) => `${(podio.length - 1 - i) * 0.9}s`;
   return html`<section class="quiz-final">

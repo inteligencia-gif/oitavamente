@@ -3,8 +3,11 @@
 // no relatório e na planilha.
 
 export const LETRAS = ['A', 'B', 'C', 'D', 'E', 'F'];
-// cor de cada alternativa (A amarelo, B azul, C verde, D rosa), em tons pastel
-export const CORES_ALTERNATIVA = ['#FFE45C', '#7DB8FF', '#7ED99A', '#FF8FBF', '#FFAA5C', '#B99BFF'];
+// cor de cada alternativa (A amarelo, B azul, C rosa, D laranja), em tons pastel.
+// Sem verde: o verde fica só para a resposta certa, quando ela aparece.
+export const CORES_ALTERNATIVA = ['#FFE45C', '#7DB8FF', '#FF8FBF', '#FFAA5C', '#B99BFF', '#5CD6E0'];
+export const VERDE_CERTA = '#5FD38A';
+export const TEMPO_REVELACAO_SEG = 10; // resposta certa na tela antes de o quiz andar sozinho
 export const MIN_ALTERNATIVAS = 2;
 export const MAX_ALTERNATIVAS = 4;
 export const TEMPO_QUIZ_PADRAO = 59; // segundos por pergunta

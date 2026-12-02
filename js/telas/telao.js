@@ -69,7 +69,7 @@ export function Telao({ codigo, chave }) {
     </main>`;
   }
 
-  if (dados.sessao?.tipo === 'quiz') return html`<${QuizTelao} dados=${dados} erro=${erro} />`;
+  if (dados.sessao?.tipo === 'quiz') return html`<${QuizTelao} dados=${dados} erro=${erro} chave=${chave} />`;
 
   const { sessao, atividades, etiquetas, respostas, conectados, total_respostas, votantes = 0 } = dados;
   const votando = Boolean(sessao.votacao_aberta && sessao.atividade_foco && restanteVoto !== 0);

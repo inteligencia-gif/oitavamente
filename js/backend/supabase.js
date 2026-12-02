@@ -51,6 +51,10 @@ export const backend = {
   responderQuiz: ({ codigo, participanteId, atividadeId, opcao }) =>
     rpc('responder_quiz', { p_codigo: normalizarCodigo(codigo), p_participante: participanteId, p_atividade: atividadeId, p_opcao: opcao }),
 
+  // Quiz: depois da resposta certa, o telão (ou o painel) faz o quiz andar.
+  avancarQuiz: ({ codigo, chave, atividadeId }) =>
+    rpc('quiz_avancar', { p_codigo: normalizarCodigo(codigo), p_chave: chave, p_atividade: atividadeId }),
+
   telao: (codigo, chave) =>
     /^[0-9a-f-]{36}$/i.test(chave || '') ? rpc('telao_estado', { p_codigo: normalizarCodigo(codigo), p_chave: chave }) : Promise.resolve(null),
 
